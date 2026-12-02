@@ -1,3 +1,10 @@
+## 2.0.1
+
+* Android: the plugin uses Flutter's built-in Kotlin instead of applying the Kotlin Gradle Plugin, so Flutter 3.50 no longer warns that the plugin applies KGP. It compiles with Java 17. The build files are Kotlin script: `android/build.gradle.kts` and `android/settings.gradle.kts`.
+* The plugin needs Flutter 3.44 and Dart 3.12 or later. Flutter's migration guide for plugin authors sets these minimums for a plugin that uses built-in Kotlin.
+* Android: the plugin's own Gradle wrapper (Gradle 7.4) and `android/gradle.properties` are gone, as in Flutter's plugin template. An app builds the plugin with its own Gradle.
+* iOS: README.md, "iOS", says how an app that uses the plugin builds for the simulator. `libGSDK.a` has no arm64 simulator slice, so the app leaves arm64 out of simulator builds in `ios/Flutter/Debug.xcconfig` and `ios/Flutter/Release.xcconfig`.
+
 ## 2.0.0
 
 * Breaking: `PrinterConnector.send` and `PrinterManager.send` return a `PrintResult` (`PrintConfirmed`, `PrintUnconfirmed`, `PrintCutOff` or `PrintFailed`) instead of a `bool`. See README.md, "Print results".

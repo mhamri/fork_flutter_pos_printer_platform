@@ -74,6 +74,18 @@ On Android, USB `connect` returns only after Android says whether the app may us
 ## iOS
 Allow to connect bluetooth (BLE) and network devices
 
+The Gprinter library `ios/libGSDK.a` holds i386, armv7, x86_64 and arm64 for devices, with no arm64 slice for the simulator. A simulator build that includes arm64 fails at link with "Building for 'iOS-simulator', but linking in object file (libGSDK.a[arm64]...) built for 'iOS'". So an app that uses this plugin builds its simulator app for x86_64 only. Add this line at the end of `ios/Flutter/Debug.xcconfig` and `ios/Flutter/Release.xcconfig`, after `#include "Generated.xcconfig"`:
+
+```
+EXCLUDED_ARCHS[sdk=iphonesimulator*] = arm64 i386
+```
+
+It must come after that include, because Flutter writes `EXCLUDED_ARCHS[sdk=iphonesimulator*]=i386` into `Generated.xcconfig` and the last value wins. Device builds do not change.
+
+The podspec does not set it. A `user_target_xcconfig` reaches the app before `Generated.xcconfig`, so it loses. A `pod_target_xcconfig` that leaves arm64 out makes Flutter add arm64 to `Generated.xcconfig` only once the Pods project exists, so the first simulator build after a clean checkout would still fail.
+
+On a Mac with Apple Silicon, the x86_64 simulator app runs only on a simulator that supports x86_64: one older than iOS 26, or the universal variant of the iOS 26 simulator (`xcodebuild -downloadPlatform iOS -architectureVariant universal`).
+
 ## Windows
 Allow to connect USB and network devices
 To network devices is necessary to set ipAddress
