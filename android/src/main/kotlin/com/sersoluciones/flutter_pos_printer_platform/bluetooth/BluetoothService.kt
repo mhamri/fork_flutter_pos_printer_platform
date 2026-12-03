@@ -43,8 +43,6 @@ class BluetoothService private constructor(private var bluetoothHandler: Handler
     }
 
     fun scanBluDevice(mChannel: MethodChannel) {
-        bluetoothHandler?.obtainMessage(BluetoothConstants.MESSAGE_START_SCANNING, -1, -1)
-            ?.sendToTarget()
         val pairedDevices: Set<BluetoothDevice>? = mBluetoothAdapter.bondedDevices
         pairedDevices?.forEach { device ->
             val deviceName =
@@ -53,13 +51,9 @@ class BluetoothService private constructor(private var bluetoothHandler: Handler
             val deviceMap: HashMap<String?, String?> = HashMap()
             deviceMap["name"] = deviceName
             deviceMap["address"] = deviceHardwareAddress
-            Log.d(TAG, "deviceName $deviceName deviceHardwareAddress $deviceHardwareAddress")
 
             mChannel.invokeMethod("ScanResult", deviceMap)
         }
-
-        bluetoothHandler?.obtainMessage(BluetoothConstants.MESSAGE_STOP_SCANNING, -1, -1)
-            ?.sendToTarget()
     }
 
     fun scanBleDevice(mChannel: MethodChannel) {
@@ -73,20 +67,12 @@ class BluetoothService private constructor(private var bluetoothHandler: Handler
             handler.postDelayed({
                 scanning = false
                 bleScanner.stopScan(leScanCallback)
-                bluetoothHandler?.obtainMessage(BluetoothConstants.MESSAGE_STOP_SCANNING, -1, -1)
-                    ?.sendToTarget()
-                Log.d(TAG, "----- stop scanning ble ------- ")
             }, SCAN_PERIOD)
-            Log.d(TAG, "----- start scanning ble ------ ")
             scanning = true
             bleScanner.startScan(leScanCallback)
-            bluetoothHandler?.obtainMessage(BluetoothConstants.MESSAGE_START_SCANNING, -1, -1)
-                ?.sendToTarget()
         } else {
             scanning = false
             bleScanner.stopScan(leScanCallback)
-            bluetoothHandler?.obtainMessage(BluetoothConstants.MESSAGE_STOP_SCANNING, -1, -1)
-                ?.sendToTarget()
         }
     }
 
@@ -119,8 +105,6 @@ class BluetoothService private constructor(private var bluetoothHandler: Handler
                 if (result.device?.name != null)
                     mmChannel?.invokeMethod("ScanResult", deviceMap)
                 devicesBle.add(deviceBT)
-                Log.d(TAG, "deviceName ${result.device.name} deviceHardwareAddress ${result.device.address}")
-
             }
         }
     }
@@ -179,7 +163,7 @@ class BluetoothService private constructor(private var bluetoothHandler: Handler
             !address.equals(existing.address, ignoreCase = true)
         if (otherKind || otherPrinter) {
             mHandlerAutoConnect.removeCallbacks(reconnect)
-            existing?.stop()
+            existing.stop()
             bluetoothConnection = null
         }
         val connection = bluetoothConnection
@@ -226,17 +210,16 @@ class BluetoothService private constructor(private var bluetoothHandler: Handler
     }
 
     // See README.md, "Print results" (wrong printer).
-    fun sendDataByte(
+    internal fun sendDataByte(
         bytes: ByteArray,
-        confirmTimeoutMs: Long,
-        writeTimeoutMs: Long,
+        timeouts: ClassicJobTimeouts,
         printer: BluetoothPrinterIdentity?,
         onReply: (Map<String, Any?>) -> Unit,
     ) {
-        sender.send({ sendOnWorker(bytes, confirmTimeoutMs, writeTimeoutMs, printer) }, onReply)
+        sender.send({ sendOnWorker(bytes, timeouts, printer) }, onReply)
     }
 
-    private fun sendOnWorker(bytes: ByteArray, confirmTimeoutMs: Long, writeTimeoutMs: Long, printer: BluetoothPrinterIdentity?): Map<String, Any?> {
+    private fun sendOnWorker(bytes: ByteArray, timeouts: ClassicJobTimeouts, printer: BluetoothPrinterIdentity?): Map<String, Any?> {
         val connection = bluetoothConnection ?: return PrintOutcome.failed("Bluetooth printer is not connected")
         if (printer != null && !printer.matches(connection)) {
             return if (connection.state == BluetoothConstants.STATE_CONNECTED) {
@@ -245,7 +228,10 @@ class BluetoothService private constructor(private var bluetoothHandler: Handler
                 PrintOutcome.failed("Bluetooth printer ${printer.describe()} is not connected")
             }
         }
-        return connection.send(bytes, confirmTimeoutMs, writeTimeoutMs)
+        return when (connection) {
+            is BluetoothConnection -> connection.send(bytes, timeouts)
+            is BluetoothBleConnection -> connection.send(bytes)
+        }
     }
 
     private fun describe(connection: IBluetoothConnection): String =

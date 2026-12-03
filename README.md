@@ -184,13 +184,13 @@ When the fork cannot tell whether a byte left, it reports `PrintCutOff`, never `
 
 `PrintResult.sentWholeJob` is true for `PrintConfirmed` and `PrintUnconfirmed`.
 
-The proof is the ESC/POS status request `DLE EOT 2` (bytes `10 04 02`), sent after the job. A printer reads its input in order, so its reply proves it read the whole job. A reply byte has the shape `byte & 0x93 == 0x12`. Bit 2 means the cover is open, bit 5 means the paper ran out, and bit 6 means an error. Automatic status back bytes and XON/XOFF bytes never have that shape.
+The proof is the ESC/POS status request `DLE EOT 2` (bytes `10 04 02`), sent after the job. On Bluetooth Classic, one status request also goes before the first job on a link (see below). A printer reads its input in order, so its reply proves it read the whole job. A reply byte has the shape `byte & 0x93 == 0x12`. Bit 2 means the cover is open, bit 5 means the paper ran out, and bit 6 means an error. Automatic status back bytes and XON/XOFF bytes never have that shape.
 
 | Transport | `PrintConfirmed` | `PrintUnconfirmed` | `PrintCutOff` | `PrintFailed` |
 |---|---|---|---|---|
 | Network | Status reply, or the printer hangs up after it read the job | No answer within `confirmTimeout` (60 s), or the link drops after the whole job left | Flush timeout (`flushTimeout`, 60 s), or the link drops while sending | Cannot connect |
 | Android USB | Every `bulkTransfer` took its whole piece. A status reply on the IN endpoint, within `statusTimeout` (2 s), adds problems | Never | Any `bulkTransfer` that was submitted took less than its piece or failed, the first one included | Connected to a different printer, cannot open the device, or the device has no OUT endpoint: no transfer was submitted |
-| Android Bluetooth Classic | Status reply within `confirmTimeout` (30 s) | The whole job and the status request were written, but no status reply came within `confirmTimeout`. The link is then closed | A write throws, the job is not written within `writeTimeout` (60 s), the status request cannot be written, or the link drops while the app waits for the status reply | Not connected, or connected to a different printer |
+| Android Bluetooth Classic | Status reply within `confirmTimeout` (30 s) | The printer has not answered any status request on this link, so the send returns as soon as the job is written. Or the printer answered before on this link, but no status reply to this job came within `confirmTimeout`. The link is then closed | A write throws, the job is not written within `writeTimeout` (60 s), the status request after the job cannot be written, or the link drops while the app waits for the status reply | Not connected, connected to a different printer, the status request before the first job cannot be written, or the link drops while the app waits for its answer |
 | Android BLE | Each piece was written with a response | The characteristic takes only writes with no response | A piece got no answer within 5 s (the BLE connection is then closed), the link dropped, or a piece after the first one was refused | Not connected, connected to a different printer, no writable characteristic, or the first piece was refused |
 | iOS Bluetooth | Never | Always: the iOS SDK gives no answer | The platform call throws | Never |
 | Windows USB | Never | The print spooler took every byte. The spooler gives no printer confirmation | The spooler took part of the job, or took every byte but could not end the job. The job is cancelled and the printer closed. The platform call throws | No printer is open, or the spooler did not start the job or the page, or took no byte |
@@ -199,7 +199,11 @@ Any Android send that throws inside the plugin is `PrintCutOff`, because the plu
 
 A status reply proves only that the printer read every byte before the status request. A raster image can contain the bytes `10 04 01` to `10 04 04` by chance. Some printers answer those at once, as real-time commands, before they read the rest of the job. That can turn `PrintUnconfirmed` into `PrintConfirmed`, but never into `PrintFailed` or `PrintCutOff`.
 
-On Bluetooth Classic, "written" means the Android Bluetooth stack took the bytes, not that they went over the air. A status request that got no answer within `confirmTimeout` closes the link, so its late reply can never confirm the next job. The next `connect` opens a new link.
+On Bluetooth Classic, "written" means the Android Bluetooth stack took the bytes, not that they went over the air.
+
+Before the first job on a Bluetooth Classic link, the plugin sends one status request and waits at most `statusProbeTimeout` (1.5 s) for the answer. If the printer answers, each job on the link ends with a status request, and the send waits for the reply. If it does not answer, the plugin sends no more status requests on that link, and each send returns `PrintUnconfirmed` as soon as the job is written. Some handhelds have a built-in printer that shows up as a Bluetooth printer and never answers status requests. Without this check, each job on such a printer took the whole `confirmTimeout`. An answer that comes after `statusProbeTimeout` still counts: the next job on the link waits for its status reply.
+
+A status request after a job that got no answer within `confirmTimeout` closes the link, so its late reply can never confirm the next job. The next `connect` opens a new link, and the first job on it starts with a status request again.
 
 On BLE, a piece that got no answer within 5 s closes the BLE connection, so a late write answer can never count for a later piece or a later job. Each write answer belongs to one connection, and an answer from a closed connection is ignored. The next `connect` opens a new connection.
 
@@ -240,6 +244,15 @@ For each job, `print`:
 5. Destroys the socket.
 
 `probe(printer)` opens one connection, sends nothing, and closes it. It throws `TcpPrintException` when the printer cannot be reached.
+
+## Tests
+
+The Dart tests run with `flutter test`.
+
+The Android unit tests are in `android/src/test/kotlin`. The plugin has no Gradle wrapper of its own, so Gradle runs them through a Flutter app whose `pubspec.yaml` depends on the plugin by `path`:
+
+1. In the app folder, run `flutter build apk --config-only`.
+2. In the app's `android` folder, run `./gradlew :flutter_pos_printer_platform_image_3:testDebugUnitTest`.
 
 ## Troubleshooting
 

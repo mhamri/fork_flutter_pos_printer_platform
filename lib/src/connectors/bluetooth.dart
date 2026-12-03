@@ -229,6 +229,7 @@ class BluetoothPrinterConnector implements PrinterConnector<BluetoothPrinterInpu
 
   Duration connectTimeout = const Duration(seconds: 20);
   Duration writeTimeout = const Duration(seconds: 60);
+  Duration statusProbeTimeout = const Duration(milliseconds: 1500);
   Duration confirmTimeout = const Duration(seconds: 30);
 
   BluetoothPrinterInput? _lastConnected;
@@ -242,6 +243,7 @@ class BluetoothPrinterConnector implements PrinterConnector<BluetoothPrinterInpu
         final reply = await flutterPrinterChannel.invokeMethod<Object?>('sendDataByte', {
           'bytes': bytes,
           'writeTimeoutMs': writeTimeout.inMilliseconds,
+          'probeTimeoutMs': statusProbeTimeout.inMilliseconds,
           'confirmTimeoutMs': confirmTimeout.inMilliseconds,
           if (printer != null) 'address': printer.address,
           if (printer != null) 'isBle': printer.isBle,

@@ -65,6 +65,15 @@ void main() {
       expect(argumentsOf('sendDataByte').keys, isNot(anyOf(contains('address'), contains('isBle'))));
     });
 
+    test('a send gives the plugin how long to wait for the first status answer on a link, for the confirmation and for the write', () async {
+      await BluetoothPrinterConnector(address: '', isBle: false).send([0x1B, 0x40]);
+
+      expect(
+        argumentsOf('sendDataByte'),
+        allOf(containsPair('probeTimeoutMs', 1500), containsPair('confirmTimeoutMs', 30000), containsPair('writeTimeoutMs', 60000)),
+      );
+    });
+
     test('connect gives the plugin its deadline, and Dart keeps waiting a little past it for the plugin to answer', () async {
       plugin = (call) async {
         await Future<void>.delayed(const Duration(milliseconds: 300));

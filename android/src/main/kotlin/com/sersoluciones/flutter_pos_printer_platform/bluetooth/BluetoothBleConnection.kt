@@ -3,14 +3,12 @@ package com.sersoluciones.flutter_pos_printer_platform.bluetooth
 import android.bluetooth.*
 import android.content.Context
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
 import com.sersoluciones.flutter_pos_printer_platform.ConnectAnswer
 import com.sersoluciones.flutter_pos_printer_platform.PrintOutcome
 import com.sersoluciones.flutter_pos_printer_platform.bluetooth.SampleGattAttributes.Companion.CLIENT_CHARACTERISTIC_CONFIG
-import com.sersoluciones.flutter_pos_printer_platform.bluetooth.SampleGattAttributes.Companion.HEART_RATE_MEASUREMENT
 import java.util.*
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -68,15 +66,11 @@ class BluetoothBleConnection(
             changeState(BluetoothConstants.STATE_CONNECTING)
             val gatt = try {
                 val device = adapter.getRemoteDevice(address)
-                val gatt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     device.connectGatt(mContext, autoConnect, attempt, BluetoothDevice.TRANSPORT_LE)
                 } else {
                     device.connectGatt(mContext, autoConnect, attempt)
                 }
-                val msg = mHandler.obtainMessage(BluetoothConstants.MESSAGE_DEVICE_NAME)
-                msg.data = Bundle().apply { putString(BluetoothConstants.DEVICE_NAME, device.name) }
-                mHandler.sendMessage(msg)
-                gatt
             } catch (error: Exception) {
                 Log.w(TAG, "Could not start a BLE connection to $address", error)
                 null
@@ -125,7 +119,7 @@ class BluetoothBleConnection(
     }
 
     // See README.md, "Print results". A BLE write carries at most MTU - 3 bytes, so the job goes in pieces.
-    override fun send(bytes: ByteArray, confirmTimeoutMs: Long, writeTimeoutMs: Long): Map<String, Any?> {
+    fun send(bytes: ByteArray): Map<String, Any?> {
         val link = synchronized(this) {
             val current = session
             val gatt = bluetoothGatt
@@ -199,7 +193,6 @@ class BluetoothBleConnection(
             get() = synchronized(this@BluetoothBleConnection) { session === this }
 
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-            Log.d(TAG, " ---------- onConnectionStateChange: newState $newState status $status")
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     synchronized(this@BluetoothBleConnection) {
@@ -257,79 +250,19 @@ class BluetoothBleConnection(
             closeSession(this)
         }
 
-        override fun onCharacteristicRead(
-            gatt: BluetoothGatt,
-            characteristic: BluetoothGattCharacteristic,
-            status: Int
-        ) {
-            if (status == BluetoothGatt.GATT_SUCCESS) {
-                broadcastUpdate(characteristic)
-            }
-        }
-
-        override fun onCharacteristicChanged(
-            gatt: BluetoothGatt,
-            characteristic: BluetoothGattCharacteristic
-        ) {
-            broadcastUpdate(characteristic)
-        }
-
         override fun onCharacteristicWrite(
             gatt: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic,
             status: Int
         ) {
             if (isCurrent) writeAcks.offer(WriteAck(this, status))
-            with(characteristic) {
-                when (status) {
-                    BluetoothGatt.GATT_SUCCESS -> {
-                        Log.i(
-                            "BluetoothGattCallback",
-                            "Wrote to characteristic $uuid | value: $value"
-                        )
-                    }
-                    BluetoothGatt.GATT_INVALID_ATTRIBUTE_LENGTH -> {
-                        Log.e("BluetoothGattCallback", "Write exceeded connection ATT MTU!")
-                    }
-                    BluetoothGatt.GATT_WRITE_NOT_PERMITTED -> {
-                        Log.e("BluetoothGattCallback", "Write not permitted for $uuid!")
-                    }
-                    else -> {
-                        Log.e(
-                            "BluetoothGattCallback",
-                            "Characteristic write failed for $uuid, error: $status"
-                        )
-                    }
-                }
+            when (status) {
+                BluetoothGatt.GATT_SUCCESS -> Unit
+                BluetoothGatt.GATT_INVALID_ATTRIBUTE_LENGTH -> Log.e(TAG, "Write exceeded connection ATT MTU")
+                BluetoothGatt.GATT_WRITE_NOT_PERMITTED -> Log.e(TAG, "Write not permitted for ${characteristic.uuid}")
+                else -> Log.e(TAG, "Characteristic write failed for ${characteristic.uuid}, GATT status $status")
             }
         }
-    }
-
-    private var buffer = ArrayList<Byte>()
-
-    private fun broadcastUpdate(characteristic: BluetoothGattCharacteristic?) {
-        if (characteristic == null || characteristic.uuid == UUID_HEART_RATE_MEASUREMENT) return
-        val data: ByteArray? = characteristic.value
-        if (data?.isNotEmpty() == true) {
-            for (byte in data) {
-                buffer.add(byte)
-                if (byte.toInt() == 13) {
-                    sendMsg()
-                    break
-                }
-            }
-        }
-    }
-
-    private fun sendMsg() {
-        mHandler.obtainMessage(
-            BluetoothConstants.MESSAGE_READ,
-            buffer.size,
-            -1,
-            buffer.toByteArray()
-        ).sendToTarget()
-
-        buffer = arrayListOf()
     }
 
     private fun setCharacteristicNotification(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
@@ -341,10 +274,6 @@ class BluetoothBleConnection(
     }
 
     companion object {
-
-        val UUID_HEART_RATE_MEASUREMENT: UUID =
-            UUID.fromString(HEART_RATE_MEASUREMENT)
-
         private const val DEFAULT_PAYLOAD_SIZE = 20
         private const val REQUESTED_MTU = 247
         private const val PIECE_TIMEOUT_MS = 5000L

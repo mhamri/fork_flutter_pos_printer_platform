@@ -11,16 +11,15 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
-import android.util.Log
 import android.widget.Toast
 import androidx.annotation.NonNull
 import androidx.core.app.ActivityCompat
 import androidx.core.app.ActivityCompat.startActivityForResult
 import com.sersoluciones.flutter_pos_printer_platform.bluetooth.BluetoothConnection
 import com.sersoluciones.flutter_pos_printer_platform.bluetooth.BluetoothConstants
+import com.sersoluciones.flutter_pos_printer_platform.bluetooth.ClassicJobTimeouts
 import com.sersoluciones.flutter_pos_printer_platform.bluetooth.BluetoothPrinterIdentity
 import com.sersoluciones.flutter_pos_printer_platform.bluetooth.BluetoothService
-import com.sersoluciones.flutter_pos_printer_platform.bluetooth.BluetoothService.Companion.TAG
 import com.sersoluciones.flutter_pos_printer_platform.usb.USBPrinterService
 import com.sersoluciones.flutter_pos_printer_platform.usb.UsbPrinterIdentity
 import io.flutter.embedding.engine.plugins.FlutterPlugin
@@ -79,32 +78,18 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
                 BluetoothConstants.MESSAGE_STATE_CHANGE -> {
                     when (msg.arg1) {
                         BluetoothConstants.STATE_CONNECTED -> {
-                            Log.w(TAG, " -------------------------- connection BT STATE_CONNECTED ")
                             eventSink?.success(2)
                             bluetoothService.removeReconnectHandlers()
                         }
                         BluetoothConstants.STATE_CONNECTING -> {
-                            Log.w(TAG, " -------------------------- connection BT STATE_CONNECTING ")
                             eventSink?.success(1)
                         }
                         BluetoothConstants.STATE_NONE -> {
-                            Log.w(TAG, " -------------------------- connection BT STATE_NONE ")
                             eventSink?.success(0)
                             bluetoothService.autoConnectBt()
                         }
                     }
                 }
-                BluetoothConstants.MESSAGE_READ -> {
-                    val readBuf = msg.obj as ByteArray
-                    var readMessage = String(readBuf, 0, msg.arg1)
-                    readMessage = readMessage.trim { it <= ' ' }
-                    Log.d("bluetooth", "receive bt: $readMessage")
-                }
-                BluetoothConstants.MESSAGE_DEVICE_NAME -> {
-                    val deviceName = msg.data.getString(BluetoothConstants.DEVICE_NAME)
-                    Log.d("bluetooth", " ------------- deviceName $deviceName -----------------")
-                }
-
                 BluetoothConstants.MESSAGE_TOAST -> {
                     val bundle = msg.data
                     bundle?.getInt(BluetoothConnection.TOAST)?.let {
@@ -214,12 +199,15 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
                 if (verifyIsBluetoothIsOn()) {
                     bluetoothService.setHandler(bluetoothHandler)
                     val bytes = bytesArgument(call)
-                    val confirmTimeoutMs = (call.argument<Number>("confirmTimeoutMs") ?: 30000).toLong()
-                    val writeTimeoutMs = (call.argument<Number>("writeTimeoutMs") ?: 60000).toLong()
+                    val timeouts = ClassicJobTimeouts(
+                        probeMs = (call.argument<Number>("probeTimeoutMs") ?: 1500).toLong(),
+                        confirmMs = (call.argument<Number>("confirmTimeoutMs") ?: 30000).toLong(),
+                        writeMs = (call.argument<Number>("writeTimeoutMs") ?: 60000).toLong(),
+                    )
                     val printer = call.argument<String>("address")?.let { address ->
                         BluetoothPrinterIdentity(address, call.argument<Boolean>("isBle") ?: false)
                     }
-                    bluetoothService.sendDataByte(bytes, confirmTimeoutMs, writeTimeoutMs, printer) { reply -> result.success(reply) }
+                    bluetoothService.sendDataByte(bytes, timeouts, printer) { reply -> result.success(reply) }
                 } else {
                     result.success(PrintOutcome.failed("Bluetooth is off or the app has no Bluetooth permission"))
                 }
@@ -352,7 +340,6 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
             PERMISSION_ENABLE_BLUETOOTH -> {
                 requestPermissionBT = false
 
-                Log.d(TAG, "PERMISSION_ENABLE_BLUETOOTH PERMISSION_GRANTED resultCode $resultCode")
                 if (resultCode == Activity.RESULT_OK)
                     if (isScan) {
                         if (!this::bluetoothService.isInitialized) {
@@ -368,7 +355,6 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray): Boolean {
-        Log.d(TAG, " --- requestCode $requestCode")
         when (requestCode) {
 
             PERMISSION_ALL -> {
@@ -377,7 +363,6 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
 
                     val permissionGranted = grantResults.isNotEmpty() &&
                             permission == PackageManager.PERMISSION_GRANTED
-                    Log.d(TAG, " --- requestCode $requestCode permission $permission permissionGranted $permissionGranted")
                     if (!permissionGranted) grant = false
 
                 }
