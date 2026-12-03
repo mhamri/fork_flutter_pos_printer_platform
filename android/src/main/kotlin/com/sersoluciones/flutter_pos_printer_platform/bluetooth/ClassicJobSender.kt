@@ -4,6 +4,7 @@ import com.sersoluciones.flutter_pos_printer_platform.PrintOutcome
 import java.io.IOException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal interface ClassicPrinterLink {
     val statusReplies: StatusReplies
@@ -29,12 +30,14 @@ internal class ClassicJobSender(private val deadlines: ScheduledExecutorService)
         if (link.isLost) return ClassicJobResult(PrintOutcome.failed("Bluetooth printer is not connected"), LinkAction.NONE)
 
         val replies = link.statusReplies
-        val deadline = deadlines.schedule({ link.closeAtDeadline() }, timeouts.writeMs, TimeUnit.MILLISECONDS)
+        val probing = !replies.wasAsked
+        val deadline = WriteDeadline(link, timeouts.writeMs + if (probing) timeouts.probeMs else 0)
+        var deadlinePassed = false
         var written = 0
         var jobWriteStarted = false
         val printerAnswers: Boolean
         try {
-            if (!replies.wasAsked) {
+            if (probing) {
                 requestStatus(link)
                 replies.await(timeouts.probeMs)
                 if (link.isLost) {
@@ -53,9 +56,13 @@ internal class ClassicJobSender(private val deadlines: ScheduledExecutorService)
             val outcome = writeInterrupted(link, error, jobWriteStarted, written, bytes.size, timeouts.writeMs)
             return ClassicJobResult(outcome, LinkAction.CLOSE_AS_LOST)
         } finally {
-            deadline.cancel(false)
+            deadlinePassed = deadline.stop()
         }
 
+        if (deadlinePassed) {
+            val reason = "Bluetooth printer took every byte just as the ${timeouts.writeMs / 1000} s write deadline passed, so the link was closed"
+            return ClassicJobResult(PrintOutcome.sent(null, reason), LinkAction.CLOSE_QUIETLY)
+        }
         if (!printerAnswers) return ClassicJobResult(PrintOutcome.sent(null, SILENT_PRINTER_REASON), LinkAction.NONE)
 
         val status = replies.await(timeouts.confirmMs)
@@ -69,6 +76,26 @@ internal class ClassicJobSender(private val deadlines: ScheduledExecutorService)
                 PrintOutcome.sent(null, "Bluetooth printer took every byte but did not confirm the job within ${timeouts.confirmMs / 1000} s"),
                 LinkAction.CLOSE_QUIETLY,
             )
+        }
+    }
+
+    // The send and the deadline race to claim the end of the send. Only the winner acts, so a deadline that fires as
+    // the send ends closes the link before the send returns, never during the next job on it.
+    private inner class WriteDeadline(private val link: ClassicPrinterLink, delayMs: Long) {
+        private val claimed = AtomicBoolean(false)
+        private val task = deadlines.schedule(
+            { if (claimed.compareAndSet(false, true)) link.closeAtDeadline() },
+            delayMs,
+            TimeUnit.MILLISECONDS,
+        )
+
+        fun stop(): Boolean {
+            if (claimed.compareAndSet(false, true)) {
+                task.cancel(false)
+                return false
+            }
+            link.closeAtDeadline()
+            return true
         }
     }
 

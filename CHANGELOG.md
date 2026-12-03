@@ -1,6 +1,8 @@
 ## 2.0.2
 
 * Android Bluetooth Classic: before the first job on a link, the plugin sends one status request and waits at most `statusProbeTimeout` (1.5 s) for the answer. When the printer does not answer, the plugin sends no more status requests on that link, and each send returns `PrintUnconfirmed` as soon as the job is written, instead of after `confirmTimeout` (30 s). The link stays open. Some handhelds have a built-in printer that shows up as a Bluetooth printer and never answers status requests. See README.md, "Print results".
+* Android Bluetooth Classic: the wait for that first answer no longer counts against `writeTimeout`. A write deadline that passes just as the last byte is written closes the link before the send returns, so it can no longer close the link under the next job.
+* Android: a USB or Bluetooth Classic send whose job has no bytes, or whose `bytes` argument is missing, returns `PrintFailed`. Before, it returned `PrintConfirmed` or `PrintUnconfirmed`, although no byte was sent.
 * Android: the plugin has Kotlin unit tests. README.md, "Tests", says how to run them.
 * Android: the Bluetooth code no longer sends handler messages that nothing reads, and no longer logs each received byte, scan result and permission answer.
 

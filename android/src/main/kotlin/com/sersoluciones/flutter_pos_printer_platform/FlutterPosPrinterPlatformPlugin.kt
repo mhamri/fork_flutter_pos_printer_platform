@@ -198,7 +198,7 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
             call.method.equals("sendDataByte") -> {
                 if (verifyIsBluetoothIsOn()) {
                     bluetoothService.setHandler(bluetoothHandler)
-                    val bytes = bytesArgument(call)
+                    val bytes = jobBytes(call.argument<Any>("bytes")) ?: return result.success(NO_JOB)
                     val timeouts = ClassicJobTimeouts(
                         probeMs = (call.argument<Number>("probeTimeoutMs") ?: 1500).toLong(),
                         confirmMs = (call.argument<Number>("confirmTimeoutMs") ?: 30000).toLong(),
@@ -226,7 +226,7 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
                 closeConn(result)
             }
             call.method.equals("printBytes") -> {
-                val bytes = bytesArgument(call)
+                val bytes = jobBytes(call.argument<Any>("bytes")) ?: return result.success(NO_JOB)
                 val statusTimeoutMs = (call.argument<Number>("statusTimeoutMs") ?: 2000).toInt()
                 val vendor: Int? = call.argument("vendor")
                 val product: Int? = call.argument("product")
@@ -278,12 +278,6 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
     private fun closeConn(result: Result) {
         adapter.setHandler(usbHandler)
         adapter.close { result.success(true) }
-    }
-
-    private fun bytesArgument(call: MethodCall): ByteArray = when (val values = call.argument<Any>("bytes")) {
-        is ByteArray -> values
-        is List<*> -> ByteArray(values.size) { i -> (values[i] as Number).toByte() }
-        else -> ByteArray(0)
     }
 
     private fun checkPermissions(): Boolean {
@@ -391,5 +385,6 @@ class FlutterPosPrinterPlatformPlugin : FlutterPlugin, MethodCallHandler, Plugin
         const val eventChannelUSB = "com.sersoluciones.flutter_pos_printer_platform/usb_state"
         private const val DEFAULT_CONNECT_TIMEOUT_MS = 20000L
         private const val DEFAULT_PERMISSION_TIMEOUT_MS = 60000L
+        private val NO_JOB = PrintOutcome.failed("The print job has no bytes, so nothing was sent")
     }
 }

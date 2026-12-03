@@ -5,6 +5,7 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -227,6 +228,36 @@ internal class ClassicJobSenderTest {
         assertEquals(LinkAction.CLOSE_AS_LOST, result.linkAction)
     }
 
+    @Test
+    fun `the wait for the first answer does not use up the time the job has to be written`() {
+        val printer = printer().apply { slowWriteMsOf = { piece -> if (piece.size == 10) 300 else 0 } }
+
+        val result = sender.send(printer, job(10), timeouts(probeMs = 400, writeMs = 500))
+
+        assertEquals(PrintOutcome.sent(null, SILENT_PRINTER_REASON), result.outcome)
+        assertFalse(printer.isLost)
+    }
+
+    @Test
+    fun `a write deadline that fires as the job ends closes the link before the send returns, so it cannot close the next job's link`() {
+        val deadlineStalled = CountDownLatch(1)
+        val printer = printer().apply {
+            slowWriteMsOf = { piece -> if (piece.size == 10) 1_300 else 0 }
+            stallFirstDeadlineClose = deadlineStalled
+        }
+
+        val result = sender.send(printer, job(10), timeouts(probeMs = 100, writeMs = 1_000))
+        val lostWhenSendReturned = printer.isLost
+        deadlineStalled.countDown()
+
+        assertTrue(lostWhenSendReturned)
+        assertEquals(LinkAction.CLOSE_QUIETLY, result.linkAction)
+        assertEquals(
+            PrintOutcome.sent(null, "Bluetooth printer took every byte just as the 1 s write deadline passed, so the link was closed"),
+            result.outcome,
+        )
+    }
+
     private fun awaitAnswer(printer: FakePrinter) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         while (!printer.statusReplies.hasAnswered) {
@@ -257,6 +288,14 @@ internal class ClassicJobSenderTest {
         @Volatile
         var blockWriteOf: (ByteArray) -> Boolean = { false }
 
+        @Volatile
+        var slowWriteMsOf: (ByteArray) -> Long = { 0 }
+
+        @Volatile
+        var stallFirstDeadlineClose: CountDownLatch? = null
+
+        private val deadlineCloses = AtomicInteger(0)
+
         val writes: List<ByteArray>
             get() = synchronized(pieces) { pieces.toList() }
 
@@ -268,6 +307,8 @@ internal class ClassicJobSenderTest {
                 closed.await()
                 throw IOException("socket closed")
             }
+            val slowMs = slowWriteMsOf(piece)
+            if (slowMs > 0 && closed.await(slowMs, TimeUnit.MILLISECONDS)) throw IOException("socket closed")
             synchronized(pieces) { pieces += piece }
             if (piece.contentEquals(STATUS_REQUEST)) answer(++requestsRead)
         }
@@ -288,6 +329,8 @@ internal class ClassicJobSenderTest {
         }
 
         override fun closeAtDeadline() {
+            val stall = stallFirstDeadlineClose
+            if (stall != null && deadlineCloses.getAndIncrement() == 0) stall.await()
             closedAtDeadline = true
             lose()
         }
